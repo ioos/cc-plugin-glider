@@ -47,6 +47,9 @@ class TestGliderCheck(unittest.TestCase):
         return nc_dataset
 
     def setUp(self):
+        self.check = self.make_checker()
+
+    def make_checker(self, options=None):
         # set up authority tables to prevent needing to fetch resources over
         # network, deal with changes, etc
         with requests_mock.Mocker() as mock:
@@ -79,7 +82,7 @@ class TestGliderCheck(unittest.TestCase):
                 "https://www.ncei.noaa.gov/data/oceans/ncei/vocabulary/seanames.xml",
                 text=seanames_content,
             )
-            self.check = GliderCheck()
+            return GliderCheck(options=options)
 
     def test_location(self):
         """
@@ -117,6 +120,72 @@ class TestGliderCheck(unittest.TestCase):
         self.assertIn(
             "Variable temperature attribute accuracy is empty",
             result.msgs,
+        )
+
+    def test_ignore_attributes_is_local_to_checker(self):
+        dataset = self.get_dataset(STATIC_FILES["no_qc"])
+        checker = self.make_checker(["ignore_attributes:ancillary_variables"])
+        default_after = self.make_checker()
+
+        for name in (
+            "check_lat_lon_attributes",
+            "check_pressure_depth_attributes",
+            "check_ctd_variable_attributes",
+        ):
+            with self.subTest(check=name):
+                before = getattr(self.check, name)(dataset)
+                ignored_messages = [
+                    msg for msg in before.msgs if "ancillary_variables" in msg
+                ]
+                self.assertTrue(ignored_messages)
+
+                result = getattr(checker, name)(dataset)
+                self.assertEqual(
+                    result.msgs,
+                    [
+                        msg
+                        for msg in before.msgs
+                        if msg not in ignored_messages
+                    ],
+                )
+                self.assertEqual(
+                    result.value,
+                    (before.value[0], before.value[1] - len(ignored_messages)),
+                )
+
+                # A separate, default checker must still enforce the spec.
+                after = getattr(default_after, name)(dataset)
+                self.assertEqual(after.msgs, before.msgs)
+                self.assertEqual(after.value, before.value)
+
+    def test_ignore_multiple_attributes_keeps_explicit_requirements(self):
+        dataset = self.get_dataset(STATIC_FILES["no_qc"])
+        required = {
+            "ancillary_variables": None,
+            "accuracy": None,
+            "units": "degrees_C",
+        }
+        before = util._check_variable_attrs(dataset, "temperature", required)
+        self.assertEqual(before[0:2], (1, 3))
+
+        result = util._check_variable_attrs(
+            dataset,
+            "temperature",
+            required,
+            options=["ignore_attributes:ancillary_variables,accuracy,unknown"],
+        )
+        self.assertEqual(result, (1, 1, []))
+        self.assertEqual(
+            required,
+            {
+                "ancillary_variables": None,
+                "accuracy": None,
+                "units": "degrees_C",
+            },
+        )
+        self.assertEqual(
+            util._check_variable_attrs(dataset, "temperature", required),
+            before,
         )
 
     def test_global_fail(self):

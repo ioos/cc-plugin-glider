@@ -84,17 +84,12 @@ def _check_variable_attrs(
 
     # Get the expected attrs to check
     check_attrs = required_attributes or required_var_attrs.get(var_name, {})
-    ignore_attributes = _get_option("ignore_attributes", options)
-
-    if ignore_attributes is not None:
-        for attr in ignore_attributes:
-            if attr in check_attrs:
-                del check_attrs[attr]
+    ignore_attributes = _get_option("ignore_attributes", options) or ()
 
     var_attrs = set(var.ncattrs())
     for attr in check_attrs:
-        if attr == "dtype":
-            # dtype check is special, see above
+        if attr == "dtype" or attr in ignore_attributes:
+            # dtype is handled separately; ignored attrs apply only to this check.
             continue
         out_of += 1
         score += 1
